@@ -2,9 +2,10 @@
     <string name="app_name">SQL Maestro</string>
     <string name="nav_course">Curso</string>
     <string name="nav_playground">Consola SQL</string>
+    <string name="nav_challenges">Desafíos</string>
     <string name="nav_reference">Guía Rápida</string>
     <string name="hero_title">Domina SQL paso a paso</string>
-    <string name="hero_subtitle">De cero a consultas profesionales con ejemplos reales y consola interactiva.</string>
+    <string name="hero_subtitle">20 lecciones de principiante a experto, diagramas interactivos y casos reales en SQLite.</string>
     <string name="progress_label">Tu progreso en el curso</string>
     <string name="run_query">Ejecutar consulta</string>
     <string name="run_and_verify">Ejecutar y verificar</string>

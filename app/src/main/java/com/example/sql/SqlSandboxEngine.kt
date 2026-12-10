@@ -13,22 +13,28 @@ class SqlSandboxEngine(context: Context) {
 
     fun executePlaygroundQuery(rawSql: String): QueryExecutionResult {
         val cleaned = cleanSql(rawSql)
-        if (cleaned.isBlank()) {
+        val statements = splitStatements(cleaned)
+        if (statements.isEmpty()) {
             return QueryExecutionResult.ErrorResult(
                 friendlyTitle = "Consulta vacía",
                 friendlyExplanation = "Escribe una consulta SQL como SELECT * FROM productos; antes de ejecutar.",
                 rawError = "Empty query"
             )
         }
-        val statement = extractFirstStatement(cleaned)
-        return executeOnDatabase(helper.writableDatabase, statement)
+        return executeStatements(helper.writableDatabase, statements)
     }
 
     fun resetPlaygroundDatabase() {
         val db = helper.writableDatabase
+        try {
+            if (db.inTransaction()) {
+                db.execSQL("ROLLBACK")
+            }
+        } catch (_: Exception) {
+        }
         db.beginTransaction()
         try {
-            dropAllTables(db)
+            dropAllTablesAndViews(db)
             createAndSeedAllTables(db)
             db.setTransactionSuccessful()
         } finally {
@@ -55,7 +61,7 @@ class SqlSandboxEngine(context: Context) {
             "empleados.departamento_id" to "departamentos.id",
             "empleados.jefe_id" to "empleados.id"
         )
-        val orderedNames = listOf(
+        val coreOrder = listOf(
             "productos",
             "categorias",
             "clientes",
@@ -64,16 +70,39 @@ class SqlSandboxEngine(context: Context) {
             "empleados",
             "departamentos"
         )
-        return orderedNames.mapNotNull { tableName ->
+
+        val discovered = mutableListOf<Pair<String, Boolean>>()
+        db.rawQuery(
+            "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'android_%'",
+            null
+        ).use { cursor ->
+            val nameIdx = cursor.getColumnIndexOrThrow("name")
+            val typeIdx = cursor.getColumnIndexOrThrow("type")
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(nameIdx)
+                val isView = cursor.getString(typeIdx).equals("view", ignoreCase = true)
+                discovered.add(name to isView)
+            }
+        }
+
+        val sorted = discovered.sortedWith(
+            compareBy<Pair<String, Boolean>> { (name, _) ->
+                val idx = coreOrder.indexOf(name)
+                if (idx >= 0) idx else coreOrder.size
+            }.thenBy { it.first }
+        )
+
+        return sorted.mapNotNull { (tableName, isView) ->
             try {
                 val columns = mutableListOf<TableColumnInfo>()
-                db.rawQuery("PRAGMA table_info($tableName)", null).use { cursor ->
+                val escapedName = tableName.replace("\"", "\"\"")
+                db.rawQuery("PRAGMA table_info(\"$escapedName\")", null).use { cursor ->
                     val nameIdx = cursor.getColumnIndexOrThrow("name")
                     val typeIdx = cursor.getColumnIndexOrThrow("type")
                     val pkIdx = cursor.getColumnIndexOrThrow("pk")
                     while (cursor.moveToNext()) {
                         val colName = cursor.getString(nameIdx)
-                        val colType = cursor.getString(typeIdx)
+                        val colType = cursor.getString(typeIdx).ifBlank { "ANY" }
                         val isPk = cursor.getInt(pkIdx) > 0
                         columns.add(
                             TableColumnInfo(
@@ -86,14 +115,20 @@ class SqlSandboxEngine(context: Context) {
                     }
                 }
                 var count = 0
-                db.rawQuery("SELECT COUNT(*) FROM $tableName", null).use { c ->
+                db.rawQuery("SELECT COUNT(*) FROM \"$escapedName\"", null).use { c ->
                     if (c.moveToFirst()) count = c.getInt(0)
+                }
+                val desc = descriptions[tableName] ?: if (isView) {
+                    "Vista virtual creada con CREATE VIEW"
+                } else {
+                    "Tabla personalizada creada en consola"
                 }
                 TableSchemaInfo(
                     tableName = tableName,
-                    description = descriptions[tableName] ?: "",
+                    description = desc,
                     columns = columns,
-                    rowCount = count
+                    rowCount = count,
+                    isView = isView
                 )
             } catch (_: Exception) {
                 null
@@ -103,7 +138,8 @@ class SqlSandboxEngine(context: Context) {
 
     fun evaluateExercise(userSql: String, exercise: SqlExercise): ExerciseEvaluationResult {
         val cleanedUser = cleanSql(userSql)
-        if (cleanedUser.isBlank()) {
+        val userStatements = splitStatements(cleanedUser)
+        if (userStatements.isEmpty()) {
             return ExerciseEvaluationResult(
                 passed = false,
                 feedback = "Escribe tu consulta SQL para comprobar el ejercicio.",
@@ -115,7 +151,6 @@ class SqlSandboxEngine(context: Context) {
             )
         }
 
-        val userStatement = extractFirstStatement(cleanedUser)
         val userDb = SQLiteDatabase.create(null)
         val expectedDb = SQLiteDatabase.create(null)
 
@@ -124,7 +159,7 @@ class SqlSandboxEngine(context: Context) {
             createAndSeedAllTables(expectedDb)
 
             if (exercise.isMutationExercise) {
-                val userExec = executeOnDatabase(userDb, userStatement)
+                val userExec = executeStatements(userDb, userStatements)
                 if (userExec is QueryExecutionResult.ErrorResult) {
                     return ExerciseEvaluationResult(
                         passed = false,
@@ -135,16 +170,17 @@ class SqlSandboxEngine(context: Context) {
                 if (userExec is QueryExecutionResult.TableResult) {
                     return ExerciseEvaluationResult(
                         passed = false,
-                        feedback = "Este reto requiere modificar datos (INSERT, UPDATE o DELETE), no solo consultar con SELECT.",
+                        feedback = "Este reto requiere crear o modificar datos (CREATE, INSERT, UPDATE o DELETE), no solo consultar con SELECT.",
                         executionResult = userExec
                     )
                 }
 
-                executeOnDatabase(expectedDb, cleanSql(exercise.solutionQuery))
+                val expectedStatements = splitStatements(cleanSql(exercise.solutionQuery))
+                executeStatements(expectedDb, expectedStatements)
 
                 val verifySql = exercise.verificationQuery ?: "SELECT 1"
-                val userVerify = executeOnDatabase(userDb, verifySql)
-                val expectedVerify = executeOnDatabase(expectedDb, verifySql)
+                val userVerify = executeStatements(userDb, splitStatements(verifySql))
+                val expectedVerify = executeStatements(expectedDb, splitStatements(verifySql))
 
                 if (userVerify is QueryExecutionResult.TableResult &&
                     expectedVerify is QueryExecutionResult.TableResult
@@ -153,16 +189,23 @@ class SqlSandboxEngine(context: Context) {
                     return ExerciseEvaluationResult(
                         passed = comparison.first,
                         feedback = if (comparison.first) {
-                            "¡Excelente! La modificación se aplicó correctamente en la base de datos."
+                            "¡Excelente! La estructura o modificación se aplicó correctamente en la base de datos."
                         } else {
-                            "La sentencia se ejecutó, pero el estado final de los datos no coincide con el reto. Revisa tu condición WHERE o los valores asignados."
+                            "La sentencia se ejecutó, pero el estado final en la base de datos no coincide con el reto. Revisa las columnas, restricciones o el WHERE."
                         },
+                        executionResult = userVerify
+                    )
+                }
+                if (userVerify is QueryExecutionResult.ErrorResult) {
+                    return ExerciseEvaluationResult(
+                        passed = false,
+                        feedback = "La estructura esperada todavía no existe o tiene otro nombre. Revisa el nombre exacto de la tabla, vista o columnas.",
                         executionResult = userVerify
                     )
                 }
                 return ExerciseEvaluationResult(false, "No se pudo verificar el resultado.", userExec)
             } else {
-                val userResult = executeOnDatabase(userDb, userStatement)
+                val userResult = executeStatements(userDb, userStatements)
                 if (userResult is QueryExecutionResult.ErrorResult) {
                     return ExerciseEvaluationResult(
                         passed = false,
@@ -173,12 +216,13 @@ class SqlSandboxEngine(context: Context) {
                 if (userResult !is QueryExecutionResult.TableResult) {
                     return ExerciseEvaluationResult(
                         passed = false,
-                        feedback = "Este ejercicio espera una consulta SELECT que devuelva una tabla de resultados.",
+                        feedback = "Este ejercicio espera una consulta SELECT o WITH que devuelva una tabla de resultados.",
                         executionResult = userResult
                     )
                 }
 
-                val expectedResult = executeOnDatabase(expectedDb, cleanSql(exercise.solutionQuery))
+                val expectedStatements = splitStatements(cleanSql(exercise.solutionQuery))
+                val expectedResult = executeStatements(expectedDb, expectedStatements)
                 if (expectedResult !is QueryExecutionResult.TableResult) {
                     return ExerciseEvaluationResult(false, "Error interno de verificación.", userResult)
                 }
@@ -249,53 +293,132 @@ class SqlSandboxEngine(context: Context) {
         }
     }
 
+    private fun executeStatements(
+        db: SQLiteDatabase,
+        statements: List<String>
+    ): QueryExecutionResult {
+        val totalStart = System.currentTimeMillis()
+        var lastResult: QueryExecutionResult? = null
+        var totalAffected = 0
+
+        for (stmt in statements) {
+            val single = executeOnDatabase(db, stmt)
+            when (single) {
+                is QueryExecutionResult.ErrorResult -> return single
+                is QueryExecutionResult.MutationResult -> {
+                    totalAffected += single.rowsAffected
+                    lastResult = single
+                }
+                is QueryExecutionResult.TableResult -> {
+                    lastResult = single
+                }
+            }
+        }
+
+        val totalElapsed = (System.currentTimeMillis() - totalStart).coerceAtLeast(1L)
+        return when (val final = lastResult) {
+            is QueryExecutionResult.TableResult -> final.copy(executionTimeMs = totalElapsed)
+            is QueryExecutionResult.MutationResult -> {
+                val msg = if (statements.size > 1) {
+                    "${statements.size} sentencias ejecutadas correctamente."
+                } else {
+                    final.message
+                }
+                QueryExecutionResult.MutationResult(
+                    message = msg,
+                    rowsAffected = totalAffected,
+                    executionTimeMs = totalElapsed
+                )
+            }
+            else -> QueryExecutionResult.ErrorResult(
+                friendlyTitle = "Sin resultados",
+                friendlyExplanation = "No se ejecutó ninguna sentencia SQL.",
+                rawError = "No statements executed"
+            )
+        }
+    }
+
     private fun executeOnDatabase(db: SQLiteDatabase, sql: String): QueryExecutionResult {
         val start = System.currentTimeMillis()
         val upper = sql.trimStart().uppercase()
         val isQuery = upper.startsWith("SELECT") ||
             upper.startsWith("WITH") ||
             upper.startsWith("EXPLAIN") ||
-            upper.startsWith("PRAGMA")
+            upper.startsWith("PRAGMA") ||
+            upper.startsWith("VALUES")
+
+        val isDdlOrTx = upper.startsWith("CREATE") ||
+            upper.startsWith("DROP") ||
+            upper.startsWith("ALTER") ||
+            upper.startsWith("BEGIN") ||
+            upper.startsWith("COMMIT") ||
+            upper.startsWith("ROLLBACK") ||
+            upper.startsWith("SAVEPOINT") ||
+            upper.startsWith("RELEASE") ||
+            upper.startsWith("VACUUM") ||
+            upper.startsWith("ANALYZE")
 
         return try {
-            if (isQuery) {
-                db.rawQuery(sql, null).use { cursor ->
-                    val columns = cursor.columnNames.toList()
-                    val rows = mutableListOf<List<String?>>()
-                    var rowLimit = 0
-                    while (cursor.moveToNext() && rowLimit < 200) {
-                        val row = (0 until cursor.columnCount).map { colIdx ->
-                            readCursorValue(cursor, colIdx)
+            when {
+                isQuery -> {
+                    db.rawQuery(sql, null).use { cursor ->
+                        val columns = cursor.columnNames.toList()
+                        val rows = mutableListOf<List<String?>>()
+                        var rowLimit = 0
+                        while (cursor.moveToNext() && rowLimit < 200) {
+                            val row = (0 until cursor.columnCount).map { colIdx ->
+                                readCursorValue(cursor, colIdx)
+                            }
+                            rows.add(row)
+                            rowLimit++
                         }
-                        rows.add(row)
-                        rowLimit++
+                        val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                        QueryExecutionResult.TableResult(columns, rows, elapsed)
                     }
-                    val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-                    QueryExecutionResult.TableResult(columns, rows, elapsed)
                 }
-            } else {
-                db.compileStatement(sql).use { stmt ->
-                    val affected = if (upper.startsWith("INSERT")) {
-                        val rowId = stmt.executeInsert()
-                        if (rowId != -1L) 1 else 0
-                    } else if (upper.startsWith("UPDATE") || upper.startsWith("DELETE")) {
-                        stmt.executeUpdateDelete()
-                    } else {
-                        stmt.execute()
-                        0
-                    }
+                isDdlOrTx -> {
+                    db.execSQL(sql)
                     val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-                    val verb = when {
-                        upper.startsWith("INSERT") -> "Registro(s) insertado(s)"
-                        upper.startsWith("UPDATE") -> "Fila(s) actualizada(s)"
-                        upper.startsWith("DELETE") -> "Fila(s) eliminada(s)"
-                        else -> "Sentencia ejecutada"
+                    val message = when {
+                        upper.startsWith("CREATE VIEW") -> "Vista creada correctamente."
+                        upper.startsWith("CREATE INDEX") -> "Índice creado correctamente."
+                        upper.startsWith("CREATE TABLE") -> "Tabla creada correctamente."
+                        upper.startsWith("DROP") -> "Objeto eliminado correctamente."
+                        upper.startsWith("BEGIN") -> "Transacción iniciada."
+                        upper.startsWith("COMMIT") -> "Transacción confirmada (COMMIT)."
+                        upper.startsWith("ROLLBACK") -> "Cambios revertidos (ROLLBACK)."
+                        else -> "Sentencia DDL/Transacción ejecutada."
                     }
                     QueryExecutionResult.MutationResult(
-                        message = "$verb correctamente.",
-                        rowsAffected = affected,
+                        message = message,
+                        rowsAffected = 0,
                         executionTimeMs = elapsed
                     )
+                }
+                else -> {
+                    db.compileStatement(sql).use { stmt ->
+                        val affected = if (upper.startsWith("INSERT") || upper.startsWith("REPLACE")) {
+                            val rowId = stmt.executeInsert()
+                            if (rowId != -1L) 1 else 0
+                        } else if (upper.startsWith("UPDATE") || upper.startsWith("DELETE")) {
+                            stmt.executeUpdateDelete()
+                        } else {
+                            stmt.execute()
+                            0
+                        }
+                        val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                        val verb = when {
+                            upper.startsWith("INSERT") -> "Registro(s) insertado(s)"
+                            upper.startsWith("UPDATE") -> "Fila(s) actualizada(s)"
+                            upper.startsWith("DELETE") -> "Fila(s) eliminada(s)"
+                            else -> "Sentencia ejecutada"
+                        }
+                        QueryExecutionResult.MutationResult(
+                            message = "$verb correctamente.",
+                            rowsAffected = affected,
+                            executionTimeMs = elapsed
+                        )
+                    }
                 }
             }
         } catch (e: SQLiteException) {
@@ -342,6 +465,10 @@ class SqlSandboxEngine(context: Context) {
                 "Columna ambigua: $name" to
                     "Varias tablas en tu JOIN tienen una columna llamada '$name'. Indica a qué tabla pertenece usando un alias (ej. p.$name o c.$name)."
             }
+            lower.contains("already exists") -> {
+                "El objeto ya existe" to
+                    "Ya existe una tabla, vista o índice con ese nombre. Usa CREATE ... IF NOT EXISTS o reinicia la base de datos."
+            }
             lower.contains("misuse of aggregate") -> {
                 "Uso incorrecto de agregación" to
                     "Las funciones como COUNT(), SUM() o AVG() no pueden ir en WHERE. Si quieres filtrar grupos ya calculados, usa HAVING después de GROUP BY."
@@ -354,9 +481,17 @@ class SqlSandboxEngine(context: Context) {
                 "Error de sintaxis SQL" to
                     "Revisa el orden de tus cláusulas (SELECT ... FROM ... WHERE ... GROUP BY ... ORDER BY), comas faltantes o paréntesis sin cerrar."
             }
+            lower.contains("check constraint failed") -> {
+                "Restricción CHECK incumplida" to
+                    "Uno de los valores viola una regla CHECK definida en la tabla."
+            }
             lower.contains("constraint failed") || lower.contains("unique") -> {
                 "Restricción de integridad" to
-                    "Intentaste insertar un ID duplicado o violar una restricción de la tabla. Usa un ID nuevo."
+                    "Intentaste insertar un ID/valor único duplicado o violar una restricción NOT NULL / CHECK."
+            }
+            lower.contains("no transaction is active") -> {
+                "Sin transacción activa" to
+                    "Ejecutaste COMMIT o ROLLBACK sin haber iniciado antes una transacción con BEGIN."
             }
             else -> {
                 "Error al ejecutar SQL" to
@@ -373,41 +508,56 @@ class SqlSandboxEngine(context: Context) {
             .trim()
     }
 
-    private fun extractFirstStatement(sql: String): String {
+    private fun splitStatements(sql: String): List<String> {
+        val result = mutableListOf<String>()
         var inSingleQuote = false
         val sb = StringBuilder()
         for (ch in sql) {
             if (ch == '\'') inSingleQuote = !inSingleQuote
-            if (ch == ';' && !inSingleQuote) break
-            sb.append(ch)
+            if (ch == ';' && !inSingleQuote) {
+                val trimmed = sb.toString().trim()
+                if (trimmed.isNotEmpty()) result.add(trimmed)
+                sb.clear()
+            } else {
+                sb.append(ch)
+            }
         }
-        return sb.toString().trim()
+        val tail = sb.toString().trim()
+        if (tail.isNotEmpty()) result.add(tail)
+        return result
     }
 
     private class SandboxDbHelper(context: Context) :
-        SQLiteOpenHelper(context, "sql_maestro_sandbox.db", null, 1) {
+        SQLiteOpenHelper(context, "sql_maestro_sandbox.db", null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             createAndSeedAllTables(db)
         }
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            dropAllTables(db)
+            dropAllTablesAndViews(db)
             onCreate(db)
         }
     }
 
     companion object {
-        private fun dropAllTables(db: SQLiteDatabase) {
-            val tables = listOf(
-                "detalle_pedidos",
-                "pedidos",
-                "productos",
-                "categorias",
-                "clientes",
-                "empleados",
-                "departamentos"
-            )
-            tables.forEach { db.execSQL("DROP TABLE IF EXISTS $it") }
+        private fun dropAllTablesAndViews(db: SQLiteDatabase) {
+            val views = mutableListOf<String>()
+            val tables = mutableListOf<String>()
+            db.rawQuery(
+                "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'android_%'",
+                null
+            ).use { cursor ->
+                val nameIdx = cursor.getColumnIndexOrThrow("name")
+                val typeIdx = cursor.getColumnIndexOrThrow("type")
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(nameIdx)
+                    val type = cursor.getString(typeIdx)
+                    if (type.equals("view", ignoreCase = true)) views.add(name)
+                    else tables.add(name)
+                }
+            }
+            views.forEach { v -> db.execSQL("DROP VIEW IF EXISTS \"${v.replace("\"", "\"\"")}\"") }
+            tables.forEach { t -> db.execSQL("DROP TABLE IF EXISTS \"${t.replace("\"", "\"\"")}\"") }
         }
 
         private fun createAndSeedAllTables(db: SQLiteDatabase) {

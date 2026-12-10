@@ -67,6 +67,7 @@ import com.example.sql.LessonInteractiveState
 import com.example.sql.SqlCourseUiState
 import com.example.sql.SqlCurriculum
 import com.example.sql.SqlLesson
+import com.example.ui.components.LessonVisualDiagram
 import com.example.ui.components.QueryResultCard
 import com.example.ui.components.SchemaTableCard
 import com.example.ui.components.SqlCodeEditor
@@ -84,7 +85,7 @@ fun LessonDetailScreen(
     onExerciseSqlChange: (lessonId: String, sql: String) -> Unit,
     onResetExerciseSql: (lessonId: String) -> Unit,
     onEvaluateExercise: (lessonId: String) -> Unit,
-    onSelectQuizOption: (lessonId: String, optionIndex: Int) -> Unit,
+    onSelectQuizOption: (lessonId: String, questionIndex: Int, optionIndex: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val lesson = SqlCurriculum.lessonById(lessonId)
@@ -165,7 +166,7 @@ fun LessonDetailScreen(
                     onClick = { selectedTab = 2 },
                     text = {
                         val passed = lesson.id in uiState.progress.passedQuizzes
-                        Text(if (passed) "Repaso ✓" else stringResource(R.string.tab_quiz))
+                        Text(if (passed) "Repaso ✓" else "${stringResource(R.string.tab_quiz)} (${lesson.quizzes.size})")
                     },
                     modifier = Modifier.testTag("tab_quiz")
                 )
@@ -192,7 +193,7 @@ fun LessonDetailScreen(
                     lesson = lesson,
                     interactiveState = interactiveState,
                     nextLesson = nextLesson,
-                    onSelectOption = { onSelectQuizOption(lesson.id, it) },
+                    onSelectOption = { qIdx, optIdx -> onSelectQuizOption(lesson.id, qIdx, optIdx) },
                     onNextLesson = { next -> onNavigateToLesson(next.id) },
                     onFinishCourse = onBack
                 )
@@ -217,7 +218,6 @@ private fun LessonExplainTab(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            // Analogy card
             Card(
                 shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(
@@ -247,6 +247,12 @@ private fun LessonExplainTab(
                         )
                     }
                 }
+            }
+        }
+
+        if (lesson.diagramType != null) {
+            item {
+                LessonVisualDiagram(diagramType = lesson.diagramType)
             }
         }
 
@@ -649,7 +655,7 @@ private fun LessonExerciseTab(
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()
                     ) {
-                        Text("Completar repaso rápido")
+                        Text("Completar repaso (${lesson.quizzes.size} preguntas)")
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
                     }
@@ -666,10 +672,15 @@ private fun LessonQuizTab(
     lesson: SqlLesson,
     interactiveState: LessonInteractiveState,
     nextLesson: SqlLesson?,
-    onSelectOption: (Int) -> Unit,
+    onSelectOption: (questionIndex: Int, optionIndex: Int) -> Unit,
     onNextLesson: (SqlLesson) -> Unit,
     onFinishCourse: () -> Unit
 ) {
+    val correctCount = lesson.quizzes.indices.count { qIdx ->
+        interactiveState.quizAnswers[qIdx] == lesson.quizzes[qIdx].correctIndex
+    }
+    val allAnsweredCorrectly = correctCount == lesson.quizzes.size
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -680,59 +691,90 @@ private fun LessonQuizTab(
         item {
             Card(
                 shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(
+                    containerColor = if (allAnsweredCorrectly) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    }
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (allAnsweredCorrectly) "¡Repaso completado al 100%!" else "Responde las ${lesson.quizzes.size} preguntas clave",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = "$correctCount / ${lesson.quizzes.size} correctas",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        itemsIndexed(lesson.quizzes) { qIdx, quiz ->
+            val selectedOpt = interactiveState.quizAnswers[qIdx]
+            val submitted = selectedOpt != null
+
+            Card(
+                shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Pregunta de repaso",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = "Pregunta ${qIdx + 1} de ${lesson.quizzes.size}",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = lesson.quiz.question,
-                        style = MaterialTheme.typography.titleLarge,
+                        text = quiz.question,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
 
-                    lesson.quiz.options.forEachIndexed { index, option ->
-                        val isSelected = interactiveState.selectedQuizOption == index
-                        val isCorrect = index == lesson.quiz.correctIndex
-                        val showState = interactiveState.quizSubmitted
+                    quiz.options.forEachIndexed { optIdx, option ->
+                        val isSelected = selectedOpt == optIdx
+                        val isCorrect = optIdx == quiz.correctIndex
 
                         val containerColor = when {
-                            showState && isCorrect -> MaterialTheme.colorScheme.secondaryContainer
-                            showState && isSelected && !isCorrect -> MaterialTheme.colorScheme.errorContainer
-                            isSelected -> MaterialTheme.colorScheme.primaryContainer
+                            submitted && isCorrect -> MaterialTheme.colorScheme.secondaryContainer
+                            submitted && isSelected && !isCorrect -> MaterialTheme.colorScheme.errorContainer
                             else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                         }
                         val borderColor = when {
-                            showState && isCorrect -> MaterialTheme.colorScheme.secondary
-                            showState && isSelected && !isCorrect -> MaterialTheme.colorScheme.error
-                            isSelected -> MaterialTheme.colorScheme.primary
+                            submitted && isCorrect -> MaterialTheme.colorScheme.secondary
+                            submitted && isSelected && !isCorrect -> MaterialTheme.colorScheme.error
                             else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                         }
 
                         Surface(
-                            onClick = { onSelectOption(index) },
+                            onClick = { onSelectOption(qIdx, optIdx) },
                             shape = MaterialTheme.shapes.small,
                             color = containerColor,
                             border = BorderStroke(1.dp, borderColor),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()
-                                .testTag("quiz_option_$index")
+                                .testTag("quiz_${qIdx}_option_$optIdx")
                         ) {
                             Row(
-                                modifier = Modifier.padding(14.dp),
+                                modifier = Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = "${'A' + index}.",
+                                    text = "${'A' + optIdx}.",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
@@ -743,7 +785,7 @@ private fun LessonQuizTab(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f)
                                 )
-                                if (showState && isCorrect) {
+                                if (submitted && isCorrect) {
                                     Icon(
                                         imageVector = Icons.Rounded.CheckCircle,
                                         contentDescription = "Respuesta correcta",
@@ -753,43 +795,32 @@ private fun LessonQuizTab(
                             }
                         }
                     }
+
+                    if (submitted) {
+                        val isRight = selectedOpt == quiz.correctIndex
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isRight) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+                            }
+                        ) {
+                            Text(
+                                text = quiz.explanation,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        if (interactiveState.quizSubmitted) {
-            val isCorrect = interactiveState.selectedQuizOption == lesson.quiz.correctIndex
+        if (allAnsweredCorrectly) {
             item {
-                Card(
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isCorrect) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        }
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = if (isCorrect) "¡Correcto! Lección completada" else "Casi — revisa la explicación",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = lesson.quiz.explanation,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-
-            if (nextLesson != null) {
-                item {
+                if (nextLesson != null) {
                     Button(
                         onClick = { onNextLesson(nextLesson) },
                         modifier = Modifier
@@ -801,19 +832,19 @@ private fun LessonQuizTab(
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
                     }
-                }
-            } else {
-                item {
+                } else {
                     Button(
                         onClick = onFinishCourse,
                         modifier = Modifier
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()
                     ) {
-                        Text("¡Has llegado al final del curso! Volver al inicio")
+                        Text("¡Curso completado! Volver al inicio")
                     }
                 }
             }
         }
+
+        item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 }

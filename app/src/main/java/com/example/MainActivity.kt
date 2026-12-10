@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Terminal
@@ -46,6 +48,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.sql.SqlCourseViewModel
+import com.example.ui.screens.ChallengeDetailScreen
+import com.example.ui.screens.ChallengesScreen
 import com.example.ui.screens.CourseHomeScreen
 import com.example.ui.screens.LessonDetailScreen
 import com.example.ui.screens.SqlPlaygroundScreen
@@ -54,8 +58,10 @@ import com.example.ui.theme.SqlMaestroTheme
 
 const val ROUTE_COURSE = "course"
 const val ROUTE_PLAYGROUND = "playground"
+const val ROUTE_CHALLENGES = "challenges"
 const val ROUTE_REFERENCE = "reference"
 const val ROUTE_LESSON_DETAIL = "lesson/{lessonId}"
+const val ROUTE_CHALLENGE_DETAIL = "challenge/{challengeId}"
 
 private data class TopLevelDestination(
     val route: String,
@@ -79,6 +85,13 @@ private val TOP_LEVEL_DESTINATIONS = listOf(
         selectedIcon = Icons.Rounded.Terminal,
         unselectedIcon = Icons.Outlined.Terminal,
         testTag = "nav_tab_playground"
+    ),
+    TopLevelDestination(
+        route = ROUTE_CHALLENGES,
+        labelRes = R.string.nav_challenges,
+        selectedIcon = Icons.Rounded.EmojiEvents,
+        unselectedIcon = Icons.Outlined.EmojiEvents,
+        testTag = "nav_tab_challenges"
     ),
     TopLevelDestination(
         route = ROUTE_REFERENCE,
@@ -201,7 +214,8 @@ fun SqlMaestroApp(
                             onSelectLevelFilter = viewModel::setLevelFilter,
                             onOpenLesson = { lessonId ->
                                 navController.navigate("lesson/$lessonId")
-                            }
+                            },
+                            onOpenChallenges = { navigateTopLevel(ROUTE_CHALLENGES) }
                         )
                     }
 
@@ -209,10 +223,20 @@ fun SqlMaestroApp(
                         SqlPlaygroundScreen(
                             uiState = uiState,
                             onSqlChange = viewModel::updatePlaygroundSql,
-                            onExecuteClick = viewModel::executePlaygroundQuery,
+                            onExecuteClick = { viewModel.executePlaygroundQuery(recordHistory = true) },
                             onLoadAndRun = viewModel::loadAndRunInPlayground,
                             onResetDbClick = viewModel::resetPlaygroundDatabase,
                             onDismissBanner = viewModel::dismissStatusBanner
+                        )
+                    }
+
+                    composable(ROUTE_CHALLENGES) {
+                        ChallengesScreen(
+                            uiState = uiState,
+                            onSelectDifficulty = viewModel::setChallengeDifficultyFilter,
+                            onOpenChallenge = { challengeId ->
+                                navController.navigate("challenge/$challengeId")
+                            }
                         )
                     }
 
@@ -247,6 +271,23 @@ fun SqlMaestroApp(
                             onResetExerciseSql = viewModel::resetExerciseSql,
                             onEvaluateExercise = viewModel::evaluateLessonExercise,
                             onSelectQuizOption = viewModel::selectQuizOption
+                        )
+                    }
+
+                    composable(
+                        route = ROUTE_CHALLENGE_DETAIL,
+                        arguments = listOf(
+                            navArgument("challengeId") { type = NavType.StringType }
+                        )
+                    ) { backStackEntry ->
+                        val challengeId = backStackEntry.arguments?.getString("challengeId") ?: ""
+                        ChallengeDetailScreen(
+                            challengeId = challengeId,
+                            uiState = uiState,
+                            onBack = { navController.popBackStack() },
+                            onSqlChange = viewModel::updateChallengeSql,
+                            onResetSql = viewModel::resetChallengeSql,
+                            onEvaluate = viewModel::evaluateChallenge
                         )
                     }
                 }

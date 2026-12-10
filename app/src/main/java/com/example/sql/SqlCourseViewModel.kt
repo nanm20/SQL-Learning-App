@@ -17,13 +17,19 @@ data class LessonInteractiveState(
     val exampleResults: Map<Int, QueryExecutionResult> = emptyMap(),
     val exerciseSql: String = "",
     val evaluationResult: ExerciseEvaluationResult? = null,
-    val selectedQuizOption: Int? = null,
-    val quizSubmitted: Boolean = false
+    val quizAnswers: Map<Int, Int> = emptyMap()
+)
+
+data class ChallengeInteractiveState(
+    val sql: String = "",
+    val evaluationResult: ExerciseEvaluationResult? = null
 )
 
 data class SqlCourseUiState(
     val lessons: List<SqlLesson> = SqlCurriculum.allLessons,
+    val challenges: List<SqlChallenge> = SqlChallengesCatalog.challenges,
     val selectedLevelFilter: SqlLevel? = null,
+    val selectedChallengeDifficulty: ChallengeDifficulty? = null,
     val progress: CourseProgress = CourseProgress(),
     val tableSchemas: List<TableSchemaInfo> = emptyList(),
     val playgroundSql: String = "SELECT nombre, precio, stock\nFROM productos\nORDER BY precio DESC\nLIMIT 6;",
@@ -31,16 +37,30 @@ data class SqlCourseUiState(
     val referenceSearchQuery: String = "",
     val selectedReferenceCategory: String = "Todas",
     val lessonStates: Map<String, LessonInteractiveState> = emptyMap(),
+    val challengeStates: Map<String, ChallengeInteractiveState> = emptyMap(),
     val statusBanner: String? = null
 ) {
     val totalXp: Int
-        get() = lessons.filter { it.id in progress.completedLessons }.sumOf { it.xpReward }
+        get() {
+            val lessonXp = lessons.filter { it.id in progress.completedLessons }.sumOf { it.xpReward }
+            val challengeXp = challenges.filter { it.id in progress.solvedChallenges }.sumOf { it.xpReward }
+            return lessonXp + challengeXp
+        }
 
     val completionFraction: Float
         get() = if (lessons.isEmpty()) 0f else progress.completedLessons.size.toFloat() / lessons.size
 
     val nextRecommendedLesson: SqlLesson
         get() = lessons.firstOrNull { it.id !in progress.completedLessons } ?: lessons.first()
+
+    val learnerTitle: String
+        get() = when {
+            totalXp >= 2200 -> "Arquitecto SQL"
+            totalXp >= 1300 -> "Analista Senior"
+            totalXp >= 600 -> "Desarrollador SQL"
+            totalXp >= 150 -> "Explorador de Datos"
+            else -> "Aprendiz"
+        }
 }
 
 class SqlCourseViewModel(application: Application) : AndroidViewModel(application) {
@@ -52,6 +72,9 @@ class SqlCourseViewModel(application: Application) : AndroidViewModel(applicatio
         SqlCourseUiState(
             lessonStates = SqlCurriculum.allLessons.associate { lesson ->
                 lesson.id to LessonInteractiveState(exerciseSql = lesson.exercise.starterQuery)
+            },
+            challengeStates = SqlChallengesCatalog.challenges.associate { challenge ->
+                challenge.id to ChallengeInteractiveState(sql = challenge.exercise.starterQuery)
             }
         )
     )
@@ -69,11 +92,15 @@ class SqlCourseViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         refreshSchemas()
-        executePlaygroundQuery()
+        executePlaygroundQuery(recordHistory = false)
     }
 
     fun setLevelFilter(level: SqlLevel?) {
         internalState.update { it.copy(selectedLevelFilter = level) }
+    }
+
+    fun setChallengeDifficultyFilter(difficulty: ChallengeDifficulty?) {
+        internalState.update { it.copy(selectedChallengeDifficulty = difficulty) }
     }
 
     fun updatePlaygroundSql(sql: String) {
@@ -82,10 +109,10 @@ class SqlCourseViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun loadAndRunInPlayground(sql: String) {
         internalState.update { it.copy(playgroundSql = sql, statusBanner = null) }
-        executePlaygroundQuery()
+        executePlaygroundQuery(recordHistory = true)
     }
 
-    fun executePlaygroundQuery() {
+    fun executePlaygroundQuery(recordHistory: Boolean = true) {
         val sql = internalState.value.playgroundSql
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -96,6 +123,9 @@ class SqlCourseViewModel(application: Application) : AndroidViewModel(applicatio
             }
             internalState.update {
                 it.copy(playgroundResult = result, tableSchemas = schemas)
+            }
+            if (recordHistory && result !is QueryExecutionResult.ErrorResult) {
+                progressRepo.recordQueryHistory(sql)
             }
         }
     }
@@ -114,7 +144,7 @@ class SqlCourseViewModel(application: Application) : AndroidViewModel(applicatio
                     statusBanner = "Base de datos restaurada a los valores originales."
                 )
             }
-            executePlaygroundQuery()
+            executePlaygroundQuery(recordHistory = false)
         }
     }
 
@@ -182,22 +212,69 @@ class SqlCourseViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun selectQuizOption(lessonId: String, optionIndex: Int) {
+    fun selectQuizOption(lessonId: String, questionIndex: Int, optionIndex: Int) {
+        val lesson = SqlCurriculum.lessonById(lessonId) ?: return
         internalState.update { state ->
             val current = state.lessonStates[lessonId] ?: LessonInteractiveState()
+            val updatedAnswers = current.quizAnswers + (questionIndex to optionIndex)
             state.copy(
                 lessonStates = state.lessonStates + (
-                    lessonId to current.copy(
-                        selectedQuizOption = optionIndex,
-                        quizSubmitted = true
+                    lessonId to current.copy(quizAnswers = updatedAnswers)
+                )
+            )
+        }
+        val answers = internalState.value.lessonStates[lessonId]?.quizAnswers ?: emptyMap()
+        val allCorrect = lesson.quizzes.indices.all { idx ->
+            answers[idx] == lesson.quizzes[idx].correctIndex
+        }
+        if (allCorrect) {
+            viewModelScope.launch {
+                progressRepo.markQuizPassed(lessonId)
+            }
+        }
+    }
+
+    fun updateChallengeSql(challengeId: String, sql: String) {
+        internalState.update { state ->
+            val current = state.challengeStates[challengeId] ?: ChallengeInteractiveState()
+            state.copy(
+                challengeStates = state.challengeStates + (challengeId to current.copy(sql = sql))
+            )
+        }
+    }
+
+    fun resetChallengeSql(challengeId: String) {
+        val challenge = SqlChallengesCatalog.challengeById(challengeId) ?: return
+        internalState.update { state ->
+            val current = state.challengeStates[challengeId] ?: ChallengeInteractiveState()
+            state.copy(
+                challengeStates = state.challengeStates + (
+                    challengeId to current.copy(
+                        sql = challenge.exercise.starterQuery,
+                        evaluationResult = null
                     )
                 )
             )
         }
-        val lesson = SqlCurriculum.lessonById(lessonId) ?: return
-        if (optionIndex == lesson.quiz.correctIndex) {
-            viewModelScope.launch {
-                progressRepo.markQuizPassed(lessonId)
+    }
+
+    fun evaluateChallenge(challengeId: String) {
+        val challenge = SqlChallengesCatalog.challengeById(challengeId) ?: return
+        val currentSql = internalState.value.challengeStates[challengeId]?.sql
+            ?: challenge.exercise.starterQuery
+
+        viewModelScope.launch {
+            val eval = withContext(Dispatchers.IO) {
+                sandboxEngine.evaluateExercise(currentSql, challenge.exercise)
+            }
+            internalState.update { state ->
+                val current = state.challengeStates[challengeId] ?: ChallengeInteractiveState()
+                state.copy(
+                    challengeStates = state.challengeStates + (challengeId to current.copy(evaluationResult = eval))
+                )
+            }
+            if (eval.passed) {
+                progressRepo.markChallengeSolved(challengeId)
             }
         }
     }
@@ -208,15 +285,6 @@ class SqlCourseViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun updateReferenceCategory(category: String) {
         internalState.update { it.copy(selectedReferenceCategory = category) }
-    }
-
-    fun resetAllCourseProgress() {
-        viewModelScope.launch {
-            progressRepo.resetAllProgress()
-            internalState.update {
-                it.copy(statusBanner = "Progreso del curso reiniciado.")
-            }
-        }
     }
 
     private fun refreshSchemas() {

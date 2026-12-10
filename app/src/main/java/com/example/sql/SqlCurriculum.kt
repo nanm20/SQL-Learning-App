@@ -29,6 +29,14 @@ object SqlCurriculum {
             exampleQuery = "SELECT DISTINCT ciudad FROM clientes ORDER BY ciudad;"
         ),
         SqlReferenceItem(
+            id = "ref_ddl",
+            keyword = "CREATE TABLE / VIEW",
+            category = "Estructura",
+            syntax = "CREATE TABLE nombre (id INTEGER PRIMARY KEY, ...);",
+            description = "Define nuevas tablas con restricciones (NOT NULL, UNIQUE, CHECK) o vistas reutilizables.",
+            exampleQuery = "CREATE TABLE IF NOT EXISTS notas (id INTEGER PRIMARY KEY, texto TEXT NOT NULL);"
+        ),
+        SqlReferenceItem(
             id = "ref_where",
             keyword = "WHERE",
             category = "Filtros",
@@ -46,10 +54,10 @@ object SqlCurriculum {
         ),
         SqlReferenceItem(
             id = "ref_order",
-            keyword = "ORDER BY / LIMIT",
+            keyword = "ORDER BY / LIMIT / OFFSET",
             category = "Orden",
-            syntax = "ORDER BY col1 DESC, col2 ASC LIMIT 5;",
-            description = "Ordena los resultados ascendente (ASC) o descendente (DESC) y recorta la cantidad de filas.",
+            syntax = "ORDER BY col1 DESC, col2 ASC LIMIT 5 OFFSET 0;",
+            description = "Ordena los resultados, recorta filas y permite paginar resultados con OFFSET.",
             exampleQuery = "SELECT nombre, precio FROM productos ORDER BY precio DESC LIMIT 5;"
         ),
         SqlReferenceItem(
@@ -70,11 +78,19 @@ object SqlCurriculum {
         ),
         SqlReferenceItem(
             id = "ref_case",
-            keyword = "CASE WHEN",
+            keyword = "CASE WHEN / Pivot",
             category = "Lógica",
-            syntax = "CASE WHEN cond THEN res ELSE otro END",
-            description = "Evalúa condiciones tipo si/entonces dentro de una columna calculada.",
+            syntax = "SUM(CASE WHEN cond THEN 1 ELSE 0 END)",
+            description = "Evalúa condiciones si/entonces por fila o crea columnas dinámicas estilo tabla cruzada.",
             exampleQuery = "SELECT nombre, CASE WHEN stock = 0 THEN 'Agotado' ELSE 'En stock' END AS estado FROM productos;"
+        ),
+        SqlReferenceItem(
+            id = "ref_union",
+            keyword = "UNION / INTERSECT / EXCEPT",
+            category = "Conjuntos",
+            syntax = "SELECT col FROM a EXCEPT SELECT col FROM b;",
+            description = "Apila resultados verticalmente (UNION ALL), busca coincidencias (INTERSECT) o resta conjuntos (EXCEPT).",
+            exampleQuery = "SELECT id FROM clientes EXCEPT SELECT cliente_id FROM pedidos;"
         ),
         SqlReferenceItem(
             id = "ref_inner_join",
@@ -102,10 +118,10 @@ object SqlCurriculum {
         ),
         SqlReferenceItem(
             id = "ref_cte",
-            keyword = "WITH (CTE)",
+            keyword = "WITH / WITH RECURSIVE",
             category = "Avanzado",
             syntax = "WITH resumen AS (SELECT ...) SELECT * FROM resumen;",
-            description = "Define bloques temporales legibles y reutilizables al inicio de la consulta.",
+            description = "Define bloques temporales legibles o recorre jerarquías árbol por árbol recursivamente.",
             exampleQuery = "WITH ventas AS (SELECT cliente_id, SUM(total) AS suma FROM pedidos GROUP BY cliente_id) SELECT c.nombre, v.suma FROM clientes c JOIN ventas v ON c.id = v.cliente_id ORDER BY v.suma DESC;"
         ),
         SqlReferenceItem(
@@ -113,15 +129,15 @@ object SqlCurriculum {
             keyword = "OVER / ROW_NUMBER / LAG",
             category = "Ventanas",
             syntax = "RANK() OVER (PARTITION BY dept ORDER BY sal DESC)",
-            description = "Calcula rankings, acumulados o comparaciones entre filas sin colapsar los registros.",
+            description = "Calcula rankings, medias móviles (ROWS BETWEEN) y comparaciones entre filas sin colapsar los registros.",
             exampleQuery = "SELECT nombre, departamento_id, salario, ROW_NUMBER() OVER (PARTITION BY departamento_id ORDER BY salario DESC) AS puesto FROM empleados;"
         ),
         SqlReferenceItem(
             id = "ref_dml",
-            keyword = "INSERT / UPDATE / DELETE",
+            keyword = "INSERT / UPDATE / ROLLBACK",
             category = "Modificación",
-            syntax = "UPDATE tabla SET col = val WHERE id = 1;",
-            description = "Inserta, modifica o elimina registros. Siempre protege UPDATE y DELETE con WHERE.",
+            syntax = "BEGIN; UPDATE tabla SET col = val WHERE id = 1; ROLLBACK;",
+            description = "Inserta, modifica o elimina registros protegidos por transacciones atómicas.",
             exampleQuery = "UPDATE productos SET stock = stock + 5 WHERE id = 8;"
         ),
         SqlReferenceItem(

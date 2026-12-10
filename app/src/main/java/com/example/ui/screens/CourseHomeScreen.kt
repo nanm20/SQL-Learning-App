@@ -26,9 +26,11 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -64,6 +66,7 @@ fun CourseHomeScreen(
     uiState: SqlCourseUiState,
     onSelectLevelFilter: (SqlLevel?) -> Unit,
     onOpenLesson: (String) -> Unit,
+    onOpenChallenges: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val filteredLessons = if (uiState.selectedLevelFilter == null) {
@@ -92,7 +95,14 @@ fun CourseHomeScreen(
             }
 
             item {
-                ProgressOverviewCard(uiState = uiState)
+                ProgressOverviewCard(
+                    uiState = uiState,
+                    onOpenChallenges = onOpenChallenges
+                )
+            }
+
+            item {
+                MilestonesRow(uiState = uiState)
             }
 
             item {
@@ -103,7 +113,7 @@ fun CourseHomeScreen(
                         FilterChip(
                             selected = uiState.selectedLevelFilter == null,
                             onClick = { onSelectLevelFilter(null) },
-                            label = { Text("Todos (16)") },
+                            label = { Text("Todos (${uiState.lessons.size})") },
                             modifier = Modifier.testTag("filter_all")
                         )
                     }
@@ -169,8 +179,7 @@ private fun HeroBannerCard(
                 painter = painterResource(id = R.drawable.img_hero_sql),
                 contentDescription = "Ilustración de tablas relacionales y consultas SQL",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .matchParentSize()
+                modifier = Modifier.matchParentSize()
             )
             Box(
                 modifier = Modifier
@@ -205,7 +214,7 @@ private fun HeroBannerCard(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "Curso Completo · Principiante a Experto",
+                            text = "Ruta Completa · 20 Lecciones + 6 Desafíos",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White
                         )
@@ -255,7 +264,10 @@ private fun HeroBannerCard(
 }
 
 @Composable
-private fun ProgressOverviewCard(uiState: SqlCourseUiState) {
+private fun ProgressOverviewCard(
+    uiState: SqlCourseUiState,
+    onOpenChallenges: () -> Unit
+) {
     val completedCount = uiState.progress.completedLessons.size
     val totalCount = uiState.lessons.size
     val percent = (uiState.completionFraction * 100).toInt()
@@ -277,9 +289,9 @@ private fun ProgressOverviewCard(uiState: SqlCourseUiState) {
             ) {
                 Column {
                     Text(
-                        text = stringResource(R.string.progress_label),
+                        text = "Rango: ${uiState.learnerTitle}",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = "$completedCount de $totalCount lecciones completadas ($percent%)",
@@ -324,16 +336,90 @@ private fun ProgressOverviewCard(uiState: SqlCourseUiState) {
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StatChip(
-                    label = "Ejercicios SQL: ${uiState.progress.solvedExercises.size}/$totalCount",
+                    label = "Retos: ${uiState.progress.solvedExercises.size}/$totalCount",
                     modifier = Modifier.weight(1f)
                 )
                 StatChip(
                     label = "Repasos: ${uiState.progress.passedQuizzes.size}/$totalCount",
                     modifier = Modifier.weight(1f)
                 )
+                Surface(
+                    onClick = onOpenChallenges,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.EmojiEvents,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Casos ${uiState.progress.solvedChallenges.size}/${uiState.challenges.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MilestonesRow(uiState: SqlCourseUiState) {
+    val badges = listOf(
+        "Primer Paso" to (uiState.progress.completedLessons.isNotEmpty()),
+        "Fundamentos" to (uiState.lessons.filter { it.level == SqlLevel.BEGINNER }.all { it.id in uiState.progress.completedLessons }),
+        "Maestro JOIN" to ("l12_left_join" in uiState.progress.completedLessons),
+        "Analista CTE" to ("l17_window_ranking" in uiState.progress.completedLessons),
+        "Caso Real" to (uiState.progress.solvedChallenges.isNotEmpty())
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "Logros del curso",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(badges) { (title, unlocked) ->
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = if (unlocked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (unlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WorkspacePremium,
+                            contentDescription = null,
+                            tint = if (unlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (unlocked) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
     }
@@ -350,7 +436,9 @@ private fun StatChip(label: String, modifier: Modifier = Modifier) {
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -422,7 +510,7 @@ private fun RelationalShowcaseCard() {
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Aprende a conectar clientes, pedidos, productos y empleados como un ingeniero de datos.",
+                    text = "Conecta clientes, pedidos, productos y empleados con diagramas interactivos de JOIN.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

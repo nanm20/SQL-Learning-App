@@ -42,7 +42,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,15 +72,17 @@ import com.example.ui.theme.SqlPalette
 private val SQL_KEYWORDS = setOf(
     "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "BETWEEN", "LIKE",
     "IS", "NULL", "AS", "ORDER", "BY", "ASC", "DESC", "LIMIT", "OFFSET",
-    "DISTINCT", "GROUP", "HAVING", "JOIN", "INNER", "LEFT", "RIGHT", "ON",
+    "DISTINCT", "GROUP", "HAVING", "JOIN", "INNER", "LEFT", "RIGHT", "CROSS", "ON",
     "CASE", "WHEN", "THEN", "ELSE", "END", "INSERT", "INTO", "VALUES",
-    "UPDATE", "SET", "DELETE", "EXISTS", "WITH", "OVER", "PARTITION",
-    "EXPLAIN", "QUERY", "PLAN", "CREATE", "INDEX", "IF", "TABLE"
+    "UPDATE", "SET", "DELETE", "EXISTS", "WITH", "RECURSIVE", "OVER", "PARTITION",
+    "ROWS", "PRECEDING", "FOLLOWING", "CURRENT", "ROW", "UNION", "ALL", "INTERSECT", "EXCEPT",
+    "EXPLAIN", "QUERY", "PLAN", "CREATE", "INDEX", "VIEW", "IF", "TABLE",
+    "PRIMARY", "KEY", "UNIQUE", "CHECK", "DEFAULT", "BEGIN", "COMMIT", "ROLLBACK", "TRANSACTION"
 )
 
 private val SQL_FUNCTIONS = setOf(
     "COUNT", "SUM", "AVG", "MIN", "MAX", "ROUND", "COALESCE", "UPPER",
-    "LOWER", "LENGTH", "ROW_NUMBER", "RANK", "DENSE_RANK", "LAG", "LEAD"
+    "LOWER", "LENGTH", "SUBSTR", "STRFTIME", "ROW_NUMBER", "RANK", "DENSE_RANK", "LAG", "LEAD"
 )
 
 private val TOKEN_REGEX = Regex("('[^']*'|\\b[A-Za-z_][A-Za-z0-9_]*\\b|\\b\\d+(?:\\.\\d+)?\\b)")
@@ -206,9 +211,9 @@ fun SqlSnippetCard(
 }
 
 private val QUICK_SQL_TOKENS = listOf(
-    "SELECT", "FROM", "WHERE", "AND", "ORDER BY", "DESC",
+    "SELECT", "FROM", "WHERE", "AND", "OR", "ORDER BY", "DESC",
     "LIMIT", "GROUP BY", "HAVING", "INNER JOIN", "LEFT JOIN",
-    "ON", "AS", "WITH", "OVER ()", "*"
+    "ON", "AS", "CASE WHEN", "WITH", "OVER ()", "UNION", "EXCEPT", "*"
 )
 
 @Composable
@@ -346,6 +351,9 @@ fun QueryResultCard(
     result: QueryExecutionResult,
     modifier: Modifier = Modifier
 ) {
+    val clipboard = LocalClipboardManager.current
+    var copiedCsv by remember(result) { mutableStateOf(false) }
+
     when (result) {
         is QueryExecutionResult.TableResult -> {
             Card(
@@ -361,7 +369,7 @@ fun QueryResultCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -376,16 +384,27 @@ fun QueryResultCard(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "${result.rows.size} fila(s) · ${result.columns.size} col.",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = "${result.rows.size} fila(s) · ${result.columns.size} col. · ${result.executionTimeMs} ms",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Text(
-                            text = "${result.executionTimeMs} ms",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        TextButton(
+                            onClick = {
+                                val header = result.columns.joinToString(",")
+                                val body = result.rows.joinToString("\n") { row ->
+                                    row.joinToString(",") { cell -> cell ?: "NULL" }
+                                }
+                                clipboard.setText(AnnotatedString("$header\n$body"))
+                                copiedCsv = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (copiedCsv) "CSV copiado ✓" else "Copiar CSV",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
                     }
 
                     if (result.rows.isEmpty()) {
@@ -402,7 +421,6 @@ fun QueryResultCard(
                                 .fillMaxWidth()
                                 .horizontalScroll(hScroll)
                         ) {
-                            // Header row
                             Row(
                                 modifier = Modifier
                                     .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
