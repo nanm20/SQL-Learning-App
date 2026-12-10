@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">SQL Maestro</string>
+    <string name="nav_course">Curso</string>
+    <string name="nav_playground">Consola SQL</string>
+    <string name="nav_reference">Guía Rápida</string>
+    <string name="hero_title">Domina SQL paso a paso</string>
+    <string name="hero_subtitle">De cero a consultas profesionales con ejemplos reales y consola interactiva.</string>
+    <string name="progress_label">Tu progreso en el curso</string>
+    <string name="run_query">Ejecutar consulta</string>
+    <string name="run_and_verify">Ejecutar y verificar</string>
+    <string name="reset_db">Reiniciar BD</string>
+    <string name="show_hint">Ver pista</string>
+    <string name="hide_hint">Ocultar pista</string>
+    <string name="show_solution">Ver solución</string>
+    <string name="hide_solution">Ocultar solución</string>
+    <string name="back_button_cd">Volver atrás</string>
+    <string name="next_lesson">Siguiente lección</string>
+    <string name="tab_learn">Explicación</string>
+    <string name="tab_practice">Ejercicio</string>
+    <string name="tab_quiz">Repaso</string>
+    <string name="view_tables">Ver tablas y columnas</string>
+    <string name="clear_console">Limpiar</string>
+    <string name="search_reference_hint">Buscar comando o concepto (ej. JOIN, GROUP BY)…</string>
+</resources>

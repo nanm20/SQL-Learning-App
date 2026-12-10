@@ -1,0 +1,6 @@
+{
+  "name": "SQL Maestro",
+  "description": "Curso interactivo de SQL en español desde nivel principiante hasta avanzado con ejemplos prácticos, ejercicios guiados y consola SQLite en vivo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
